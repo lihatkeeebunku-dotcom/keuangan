@@ -1,0 +1,6 @@
+{
+  "name": "Financial Executive Dashboard",
+  "description": "Laporan Portfolio Keuangan & Transaksi Real-Time dengan Rekonsiliasi Multi-Rekening, Analisis Pengeluaran, dan Perencanaan Finansial.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
