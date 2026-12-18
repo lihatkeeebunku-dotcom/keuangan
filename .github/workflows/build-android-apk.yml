@@ -42,13 +42,57 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Bubblewrap CLI and configure SDK paths
+      - name: Install Android Build Tools 36.1.0 & Platform 36
         run: |
-          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "ANDROID_HOME is empty!"
+            exit 1
           fi
-          npm install --no-save @bubblewrap/cli
-          npx --no-install bubblewrap updateConfig --jdkPath="$JAVA_HOME" --androidSdkPath="$ANDROID_HOME"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          # Bubblewrap AndroidSdkTools.validatePath expects <sdk>/tools or <sdk>/bin
+          if [ ! -d "$SDK_ROOT/bin" ] && [ ! -d "$SDK_ROOT/tools" ]; then
+            if [ -d "$SDK_ROOT/cmdline-tools/latest/bin" ]; then
+              ln -s "$SDK_ROOT/cmdline-tools/latest/bin" "$SDK_ROOT/bin"
+            else
+              FIRST_BIN=$(find "$SDK_ROOT/cmdline-tools" -maxdepth 2 -type d -name bin 2>/dev/null | head -n 1 || true)
+              if [ -n "$FIRST_BIN" ]; then
+                ln -s "$FIRST_BIN" "$SDK_ROOT/bin"
+              fi
+            fi
+          fi
+
+          SDKMANAGER=$(find "$SDK_ROOT" -maxdepth 4 -type f -name sdkmanager 2>/dev/null | head -n 1 || true)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found in $SDK_ROOT"
+            exit 1
+          fi
+
+          chmod +x "$SDKMANAGER" || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "build-tools;36.1.0" "platforms;android-36"
+
+      - name: Install Bubblewrap CLI (isolated) & write non-interactive config
+        run: |
+          mkdir -p /tmp/bw "$HOME/.bubblewrap"
+          npm install --prefix /tmp/bw --no-audit --no-fund @bubblewrap/cli
+
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            const os = require('os');
+            const configPath = path.join(os.homedir(), '.bubblewrap', 'config.json');
+            const cfg = {
+              jdkPath: process.env.JAVA_HOME,
+              androidSdkPath: process.env.ANDROID_HOME,
+            };
+            fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2));
+            console.log('Wrote Bubblewrap config:', cfg);
+          "
+
+          /tmp/bw/node_modules/.bin/bubblewrap doctor
 
       - name: Prepare Android signing keystore
         id: keystore
@@ -106,17 +150,18 @@ jobs:
               const u = new URL(normalized);
               manifest.host = u.host;
               manifest.fullScopeUrl = u.origin + '/';
-              manifest.webManifestUrl = u.origin + '/manifest.webmanifest';
             }
             if (process.env.INPUT_VERSION_NAME) {
               manifest.appVersionName = process.env.INPUT_VERSION_NAME;
               manifest.appVersion = process.env.INPUT_VERSION_NAME;
             }
+            manifest.minSdkVersion = 24;
             manifest.appVersionCode = Number(process.env.GITHUB_RUN_NUMBER || 1);
             manifest.signingKey = {
               path: './android.keystore',
               alias: process.env.KEY_ALIAS || 'coney',
             };
+            delete manifest.webManifestUrl;
             manifest.iconUrl = 'http://127.0.0.1:4173/pwa-512x512.png';
             manifest.maskableIconUrl = 'http://127.0.0.1:4173/pwa-maskable-512x512.png';
             fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
@@ -140,13 +185,13 @@ jobs:
             server.listen(4173, '127.0.0.1');
           " &
           ASSET_SERVER_PID=$!
-          trap "kill $ASSET_SERVER_PID 2>/dev/null || true" EXIT
+          trap "kill -9 $ASSET_SERVER_PID 2>/dev/null || true" EXIT
 
           sleep 2
           cd android-twa
-          "$GITHUB_WORKSPACE/node_modules/.bin/bubblewrap" update --skipVersionUpgrade
-          kill $ASSET_SERVER_PID 2>/dev/null || true
-          "$GITHUB_WORKSPACE/node_modules/.bin/bubblewrap" build --skipPwaValidation
+          /tmp/bw/node_modules/.bin/bubblewrap update --skipVersionUpgrade
+          kill -9 $ASSET_SERVER_PID 2>/dev/null || true
+          /tmp/bw/node_modules/.bin/bubblewrap build --skipPwaValidation
 
           if [ -f app-release-signed.apk ]; then
             cp app-release-signed.apk Coney-Executive-Dashboard.apk
