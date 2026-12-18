@@ -1,8 +1,10 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   body {
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-color: #f2f5f4;
   }
 }
 
@@ -12,14 +14,14 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #0b0f19;
+  background: #071413;
 }
 ::-webkit-scrollbar-thumb {
-  background: #1f293d;
+  background: #173531;
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: #1f4b45;
 }
 
 @media print {

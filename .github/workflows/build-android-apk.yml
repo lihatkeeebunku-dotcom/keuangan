@@ -1,0 +1,177 @@
+name: Build Android APK (TWA)
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: 'URL aplikasi web aktif (opsional, kosongkan untuk pakai default)'
+        required: false
+        default: ''
+      version_name:
+        description: 'Versi APK (contoh: 1.0.0)'
+        required: false
+        default: '1.0.0'
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - 'android-twa/**'
+      - 'public/pwa-*.png'
+      - '.github/workflows/build-android-apk.yml'
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Bubblewrap CLI and configure SDK paths
+        run: |
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
+          npm install --no-save @bubblewrap/cli
+          npx --no-install bubblewrap updateConfig --jdkPath="$JAVA_HOME" --androidSdkPath="$ANDROID_HOME"
+
+      - name: Prepare Android signing keystore
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SECRET_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          ALIAS="${SECRET_KEY_ALIAS:-coney}"
+          KS_PASS="${SECRET_KS_PASS:-coney-twa-release-2026}"
+          KEY_PASS="${SECRET_KEY_PASS:-$KS_PASS}"
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android-twa/android.keystore
+            echo "mode=custom" >> "$GITHUB_OUTPUT"
+          else
+            keytool -genkeypair -v \
+              -keystore android-twa/android.keystore \
+              -alias "$ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$KS_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=Coney Executive Dashboard, OU=Mobile, O=Coney, L=ID, ST=DIY, C=ID"
+            echo "mode=generated" >> "$GITHUB_OUTPUT"
+          fi
+
+          SHA256=$(keytool -list -v -keystore android-twa/android.keystore -alias "$ALIAS" -storepass "$KS_PASS" \
+            | awk -F'SHA256: ' '/SHA256:/ {print $2; exit}' | tr -d '[:space:]')
+
+          echo "alias=$ALIAS" >> "$GITHUB_OUTPUT"
+          echo "ks_pass=$KS_PASS" >> "$GITHUB_OUTPUT"
+          echo "key_pass=$KEY_PASS" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Android TWA project and build signed APK
+        env:
+          INPUT_APP_URL: ${{ github.event.inputs.app_url }}
+          VAR_APP_URL: ${{ vars.TWA_APP_URL }}
+          INPUT_VERSION_NAME: ${{ github.event.inputs.version_name }}
+          KEY_ALIAS: ${{ steps.keystore.outputs.alias }}
+          BUBBLEWRAP_KEYSTORE_PASSWORD: ${{ steps.keystore.outputs.ks_pass }}
+          BUBBLEWRAP_KEY_PASSWORD: ${{ steps.keystore.outputs.key_pass }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            const manifestPath = path.resolve('android-twa/twa-manifest.json');
+            const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+            const rawUrl = (process.env.INPUT_APP_URL || process.env.VAR_APP_URL || '').trim();
+            if (rawUrl) {
+              const normalized = rawUrl.startsWith('http') ? rawUrl : 'https://' + rawUrl;
+              const u = new URL(normalized);
+              manifest.host = u.host;
+              manifest.fullScopeUrl = u.origin + '/';
+              manifest.webManifestUrl = u.origin + '/manifest.webmanifest';
+            }
+            if (process.env.INPUT_VERSION_NAME) {
+              manifest.appVersionName = process.env.INPUT_VERSION_NAME;
+              manifest.appVersion = process.env.INPUT_VERSION_NAME;
+            }
+            manifest.appVersionCode = Number(process.env.GITHUB_RUN_NUMBER || 1);
+            manifest.signingKey = {
+              path: './android.keystore',
+              alias: process.env.KEY_ALIAS || 'coney',
+            };
+            manifest.iconUrl = 'http://127.0.0.1:4173/pwa-512x512.png';
+            manifest.maskableIconUrl = 'http://127.0.0.1:4173/pwa-maskable-512x512.png';
+            fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+          "
+
+          node -e "
+            const http = require('http');
+            const fs = require('fs');
+            const path = require('path');
+            const pubDir = path.resolve('public');
+            const server = http.createServer((req, res) => {
+              const filePath = path.join(pubDir, (req.url || '/').split('?')[0]);
+              if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+                res.writeHead(200, { 'Content-Type': filePath.endsWith('.png') ? 'image/png' : 'application/octet-stream' });
+                fs.createReadStream(filePath).pipe(res);
+              } else {
+                res.writeHead(404);
+                res.end('Not found');
+              }
+            });
+            server.listen(4173, '127.0.0.1');
+          " &
+          ASSET_SERVER_PID=$!
+          trap "kill $ASSET_SERVER_PID 2>/dev/null || true" EXIT
+
+          sleep 2
+          cd android-twa
+          "$GITHUB_WORKSPACE/node_modules/.bin/bubblewrap" update --skipVersionUpgrade
+          kill $ASSET_SERVER_PID 2>/dev/null || true
+          "$GITHUB_WORKSPACE/node_modules/.bin/bubblewrap" build --skipPwaValidation
+
+          if [ -f app-release-signed.apk ]; then
+            cp app-release-signed.apk Coney-Executive-Dashboard.apk
+          else
+            echo "Signed APK not found!"
+            ls -la
+            exit 1
+          fi
+
+      - name: Publish SHA-256 fingerprint summary
+        run: |
+          {
+            echo "## Build APK Coney Executive Dashboard Berhasil"
+            echo ""
+            echo "- **File APK:** \`Coney-Executive-Dashboard.apk\` (tersedia di bagian **Artifacts** di bawah)"
+            echo "- **Mode Keystore:** \`${{ steps.keystore.outputs.mode }}\`"
+            echo "- **SHA-256 Fingerprint:** \`${{ steps.keystore.outputs.sha256 }}\`"
+            echo ""
+            echo "> **Opsional (Full-Screen Tanpa Bar Browser):** Isi variabel environment \`TWA_ASSETLINKS_SHA256\` di server aplikasi web dengan nilai SHA-256 di atas."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Coney-Executive-Dashboard-APK
+          path: android-twa/Coney-Executive-Dashboard.apk
+          if-no-files-found: error
+          retention-days: 30

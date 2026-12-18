@@ -1,6 +1,24 @@
-export type MonthKey = 'august' | 'september' | 'october' | 'november' | 'december';
+export type MonthKey = string;
 
-export interface CategoryBreakdownItem {
+export type AccountBalances = Record<string, number>;
+
+export interface AccountMetadata {
+  id: string;
+  name: string;
+  role: string;
+  accentHex: string;
+  isDefault?: boolean;
+}
+
+export interface CustomCategory {
+  id: string;
+  name: string;
+  color: string;
+  budget?: number;
+  tagBg?: string;
+}
+
+export interface CategoryItemDetail {
   title: string;
   meta: string;
   amt: string;
@@ -8,11 +26,12 @@ export interface CategoryBreakdownItem {
 
 export interface MonthCategory {
   name: string;
-  val: number; // numeric amount in IDR
+  val: number;
   color: string;
   pct: string;
   budget?: number;
-  items?: CategoryBreakdownItem[];
+  isCustom?: boolean;
+  items: CategoryItemDetail[];
 }
 
 export interface MonthTransaction {
@@ -21,24 +40,32 @@ export interface MonthTransaction {
   meta: string;
   tag: string;
   tagBg: string;
-  amt: number; // numeric amount
+  amt: number;
   isIncome: boolean;
-  date: string;
+  date: string; // ISO YYYY-MM-DD
   accountId?: string;
   notes?: string;
 }
 
-export interface AccountBalances {
-  sleman: number;
-  bpd: number;
-  mandiri: number;
-  dompet: number;
+export interface RecurringTemplate {
+  id: string;
+  title: string;
+  amount: number;
+  isIncome: boolean;
+  accountId: string;
+  tag: string;
+  dayOfMonth: number;
+  notes?: string;
 }
+
+export type TransactionTypeFilter = 'all' | 'expense' | 'income' | 'transfer';
+export type TransactionSortOrder = 'latest' | 'highest' | 'lowest';
 
 export interface MonthData {
   key: MonthKey;
   label: string;
   shortLabel: string;
+  order?: number;
   netWorth: number;
   inflow: number;
   inflowNote: string;
@@ -47,14 +74,19 @@ export interface MonthData {
   balances: AccountBalances;
   categories: MonthCategory[];
   transactions: MonthTransaction[];
-  chartData: number[]; // expenses by category
+  chartData: number[];
 }
 
-export type MultiMonthDatabase = Record<MonthKey, MonthData>;
+export type MultiMonthDatabase = Record<string, MonthData>;
+
+export interface AppSettings {
+  darkMode: boolean;
+  activeMonth: MonthKey;
+}
 
 export type AdvisorFocus = 'comprehensive' | 'savings' | 'cashflow';
 
-export interface AdvisorSpendingPattern {
+export interface AdvisorPattern {
   title: string;
   detail: string;
   impact: 'positif' | 'perhatian' | 'waspada' | string;
@@ -70,8 +102,37 @@ export interface AdvisorSavingRecommendation {
 export interface AdvisorAnalysisResult {
   headline: string;
   executiveSummary: string;
-  spendingPatterns: AdvisorSpendingPattern[];
+  spendingPatterns: AdvisorPattern[];
   savingRecommendations: AdvisorSavingRecommendation[];
   cashAllocationTip: string;
 }
 
+export interface AdvisorMessage {
+  id: string;
+  role: 'user' | 'advisor';
+  text: string;
+  createdAt: string;
+}
+
+export interface AdvisorSession {
+  id: string;
+  title: string;
+  monthKey: MonthKey;
+  monthLabel: string;
+  focus: AdvisorFocus;
+  messages: AdvisorMessage[];
+  analysis?: AdvisorAnalysisResult;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReceiptScanResult {
+  title: string;
+  amount: number;
+  date: string;
+  isIncome: boolean;
+  suggestedAccount: string;
+  suggestedCategory: string;
+  notes?: string;
+  confidenceNote?: string;
+}

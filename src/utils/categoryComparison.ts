@@ -8,16 +8,16 @@ export interface CanonicalCategoryMeta {
 }
 
 export const CANONICAL_CATEGORIES: CanonicalCategoryMeta[] = [
-  { id: 'istri', label: 'Transfer & Belanja Istri', shortLabel: 'Istri & Trf', color: '#a855f7' },
-  { id: 'kpr', label: 'Tagihan KPR & Hunian', shortLabel: 'KPR', color: '#6366f1' },
-  { id: 'pendidikan', label: 'Pendidikan & Anak', shortLabel: 'Anak', color: '#38bdf8' },
+  { id: 'istri', label: 'Transfer & Belanja Istri', shortLabel: 'Istri & Trf', color: '#8b5cf6' },
+  { id: 'kpr', label: 'Tagihan KPR & Hunian', shortLabel: 'KPR', color: '#3b82f6' },
+  { id: 'pendidikan', label: 'Pendidikan & Anak', shortLabel: 'Anak', color: '#06b6d4' },
   { id: 'payroll', label: 'Potongan Bank & Payroll', shortLabel: 'Potongan', color: '#ec4899' },
-  { id: 'konsumsi', label: 'Konsumsi & Kuliner', shortLabel: 'Kuliner', color: '#fbbf24' },
+  { id: 'konsumsi', label: 'Konsumsi & Kuliner', shortLabel: 'Kuliner', color: '#f59e0b' },
   { id: 'utilitas', label: 'Utilitas & Komunikasi', shortLabel: 'Utilitas', color: '#14b8a6' },
-  { id: 'hobi', label: 'Hobi, Wisata & Kreatif', shortLabel: 'Hobi', color: '#d946ef' },
+  { id: 'hobi', label: 'Hobi, Wisata & Kreatif', shortLabel: 'Hobi', color: '#f97316' },
   { id: 'transportasi', label: 'Transportasi & Bensin', shortLabel: 'Transport', color: '#10b981' },
-  { id: 'rumah_tangga', label: 'Rumah Tangga & Dapur', shortLabel: 'Dapur', color: '#fb7185' },
-  { id: 'lainnya', label: 'Sosial & Penyesuaian', shortLabel: 'Lainnya', color: '#94a3b8' },
+  { id: 'rumah_tangga', label: 'Rumah Tangga & Dapur', shortLabel: 'Dapur', color: '#ef4444' },
+  { id: 'lainnya', label: 'Sosial & Penyesuaian', shortLabel: 'Lainnya', color: '#84cc16' },
 ];
 
 export function mapCategoryToCanonical(rawName: string): CanonicalCategoryMeta {

@@ -1,0 +1,412 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidAccountId(accId) {
+      return accId is string
+        && accId.size() >= 1
+        && accId.size() <= 40
+        && accId.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function hasValidOwnerCreate(userId) {
+      return incoming().ownerId == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+    }
+
+    function hasValidOwnerUpdate(userId) {
+      return incoming().ownerId == userId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+    }
+
+    // ===============================================================
+    // Entity Validators
+    // ===============================================================
+
+    function isValidUserProfile(userId, data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && isNonEmptyString(data.email, 254)
+        && isNonEmptyString(data.displayName, 120)
+        && isOptionalString(data, 'photoURL', 500);
+    }
+
+    function isValidBalancesMap(balances) {
+      return balances is map
+        && balances.keys().hasAll(['sleman', 'bpd', 'mandiri', 'dompet'])
+        && balances.keys().size() <= 30
+        && balances.sleman is number && balances.sleman >= -100000000000 && balances.sleman <= 100000000000
+        && balances.bpd is number && balances.bpd >= -100000000000 && balances.bpd <= 100000000000
+        && balances.mandiri is number && balances.mandiri >= -100000000000 && balances.mandiri <= 100000000000
+        && balances.dompet is number && balances.dompet >= -100000000000 && balances.dompet <= 100000000000;
+    }
+
+    function isValidMonthLedger(monthKey, data) {
+      return data.keys().hasAll([
+          'key', 'label', 'shortLabel', 'order', 'netWorth',
+          'inflow', 'inflowNote', 'outflow', 'margin', 'balances',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'key', 'label', 'shortLabel', 'order', 'netWorth',
+          'inflow', 'inflowNote', 'outflow', 'margin', 'balances',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.key == monthKey
+        && isNonEmptyString(data.label, 60)
+        && isNonEmptyString(data.shortLabel, 30)
+        && data.order is number && data.order >= 200001 && data.order <= 299912
+        && data.netWorth is number && data.netWorth >= -100000000000 && data.netWorth <= 100000000000
+        && data.inflow is number && data.inflow >= 0 && data.inflow <= 100000000000
+        && data.inflowNote is string && data.inflowNote.size() <= 200
+        && data.outflow is number && data.outflow >= 0 && data.outflow <= 100000000000
+        && data.margin is number && data.margin >= -100000000000 && data.margin <= 100000000000
+        && isValidBalancesMap(data.balances);
+    }
+
+    function isValidCategoryDoc(categoryId, data) {
+      return data.keys().hasAll([
+          'id', 'monthKey', 'name', 'val', 'color', 'pct',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'monthKey', 'name', 'val', 'color', 'pct', 'budget',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.id == categoryId
+        && isValidId(data.monthKey)
+        && isNonEmptyString(data.name, 100)
+        && data.val is number && data.val >= 0 && data.val <= 100000000000
+        && isNonEmptyString(data.color, 24)
+        && isNonEmptyString(data.pct, 16)
+        && (!('budget' in data) || (data.budget is number && data.budget >= 0 && data.budget <= 100000000000));
+    }
+
+    function isValidTransactionDoc(transactionId, data) {
+      return data.keys().hasAll([
+          'id', 'monthKey', 'title', 'meta', 'tag', 'tagBg',
+          'amt', 'isIncome', 'date', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'monthKey', 'title', 'meta', 'tag', 'tagBg',
+          'amt', 'isIncome', 'date', 'accountId', 'notes',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.id == transactionId
+        && isValidId(data.monthKey)
+        && isNonEmptyString(data.title, 160)
+        && isNonEmptyString(data.meta, 100)
+        && isNonEmptyString(data.tag, 80)
+        && isNonEmptyString(data.tagBg, 160)
+        && data.amt is number && data.amt >= 0 && data.amt <= 100000000000
+        && data.isIncome is bool
+        && isNonEmptyString(data.date, 20)
+        && (!('accountId' in data) || isValidAccountId(data.accountId))
+        && isOptionalString(data, 'notes', 300);
+    }
+
+    function isValidRecurringTemplate(templateId, data) {
+      return data.keys().hasAll([
+          'id', 'title', 'amount', 'isIncome', 'accountId',
+          'tag', 'dayOfMonth', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'amount', 'isIncome', 'accountId',
+          'tag', 'notes', 'dayOfMonth', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.id == templateId
+        && isNonEmptyString(data.title, 160)
+        && data.amount is number && data.amount > 0 && data.amount <= 100000000000
+        && data.isIncome is bool
+        && isValidAccountId(data.accountId)
+        && isNonEmptyString(data.tag, 80)
+        && data.dayOfMonth is int && data.dayOfMonth >= 1 && data.dayOfMonth <= 31
+        && isOptionalString(data, 'notes', 300);
+    }
+
+    function isValidAccountDoc(accountId, data) {
+      return data.keys().hasAll([
+          'id', 'name', 'role', 'accentHex', 'isDefault',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'role', 'accentHex', 'isDefault',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.id == accountId
+        && isValidAccountId(accountId)
+        && isNonEmptyString(data.name, 60)
+        && isNonEmptyString(data.role, 100)
+        && isNonEmptyString(data.accentHex, 24)
+        && data.isDefault is bool;
+    }
+
+    function isValidCustomCategoryDoc(categoryId, data) {
+      return data.keys().hasAll([
+          'id', 'name', 'color', 'tagBg',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'color', 'tagBg', 'budget',
+          'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.id == categoryId
+        && isNonEmptyString(data.name, 100)
+        && isNonEmptyString(data.color, 24)
+        && isNonEmptyString(data.tagBg, 160)
+        && (!('budget' in data) || (data.budget is number && data.budget >= 0 && data.budget <= 100000000000));
+    }
+
+    function isValidAdvisorMessageItem(msg) {
+      return msg is map
+        && msg.keys().hasAll(['id', 'role', 'text', 'createdAt'])
+        && msg.keys().hasOnly(['id', 'role', 'text', 'createdAt'])
+        && isValidId(msg.id)
+        && msg.role in ['user', 'advisor']
+        && isNonEmptyString(msg.text, 6000)
+        && isNonEmptyString(msg.createdAt, 40);
+    }
+
+    function isValidAdvisorSessionDoc(sessionId, data) {
+      return data.keys().hasAll([
+          'id', 'title', 'monthKey', 'monthLabel', 'focus', 'messages',
+          'createdAtClient', 'updatedAtClient', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'monthKey', 'monthLabel', 'focus', 'messages',
+          'analysisJson', 'createdAtClient', 'updatedAtClient', 'ownerId', 'createdAt', 'updatedAt'
+        ])
+        && data.id == sessionId
+        && isNonEmptyString(data.title, 140)
+        && isValidId(data.monthKey)
+        && isNonEmptyString(data.monthLabel, 60)
+        && data.focus in ['comprehensive', 'savings', 'cashflow']
+        && data.messages is list
+        && data.messages.size() <= 60
+        && (data.messages.size() == 0 || isValidAdvisorMessageItem(data.messages[0]))
+        && isOptionalString(data, 'analysisJson', 16000)
+        && isNonEmptyString(data.createdAtClient, 40)
+        && isNonEmptyString(data.updatedAtClient, 40);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(userId, incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserProfile(userId, incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+
+      match /months/{monthKey} {
+        allow get: if isValidId(userId) && isValidId(monthKey) && isOwner(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(monthKey)
+          && isVerifiedOwner(userId)
+          && hasValidOwnerCreate(userId)
+          && isValidMonthLedger(monthKey, incoming());
+        allow update: if isValidId(userId)
+          && isValidId(monthKey)
+          && isVerifiedOwner(userId)
+          && hasValidOwnerUpdate(userId)
+          && isValidMonthLedger(monthKey, incoming());
+        allow delete: if isValidId(userId)
+          && isValidId(monthKey)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /categories/{categoryId} {
+        allow get: if isValidId(userId) && isValidId(categoryId) && isOwner(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(categoryId)
+          && isVerifiedOwner(userId)
+          && hasValidOwnerCreate(userId)
+          && isValidCategoryDoc(categoryId, incoming());
+        allow update: if isValidId(userId)
+          && isValidId(categoryId)
+          && isVerifiedOwner(userId)
+          && hasValidOwnerUpdate(userId)
+          && isValidCategoryDoc(categoryId, incoming());
+        allow delete: if isValidId(userId)
+          && isValidId(categoryId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /transactions/{transactionId} {
+        allow get: if isValidId(userId) && isValidId(transactionId) && isOwner(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(transactionId)
+          && isVerifiedOwner(userId)
+          && hasValidOwnerCreate(userId)
+          && isValidTransactionDoc(transactionId, incoming());
+        allow update: if isValidId(userId)
+          && isValidId(transactionId)
+          && isVerifiedOwner(userId)
+          && hasValidOwnerUpdate(userId)
+          && isValidTransactionDoc(transactionId, incoming());
+        allow delete: if isValidId(userId)
+          && isValidId(transactionId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /recurringTemplates/{templateId} {
+        allow get: if isValidId(userId) && isValidId(templateId) && isOwner(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(templateId)
+          && isVerifiedOwner(userId)
+          && hasValidOwnerCreate(userId)
+          && isValidRecurringTemplate(templateId, incoming());
+        allow update: if isValidId(userId)
+          && isValidId(templateId)
+          && isVerifiedOwner(userId)
+          && hasValidOwnerUpdate(userId)
+          && isValidRecurringTemplate(templateId, incoming());
+        allow delete: if isValidId(userId)
+          && isValidId(templateId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /accounts/{accountId} {
+        allow get: if isValidId(userId) && isValidId(accountId) && isOwner(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(accountId)
+          && isVerifiedOwner(userId)
+          && hasValidOwnerCreate(userId)
+          && isValidAccountDoc(accountId, incoming());
+        allow update: if isValidId(userId)
+          && isValidId(accountId)
+          && isVerifiedOwner(userId)
+          && hasValidOwnerUpdate(userId)
+          && isValidAccountDoc(accountId, incoming());
+        allow delete: if isValidId(userId)
+          && isValidId(accountId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /customCategories/{categoryId} {
+        allow get: if isValidId(userId) && isValidId(categoryId) && isOwner(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(categoryId)
+          && isVerifiedOwner(userId)
+          && hasValidOwnerCreate(userId)
+          && isValidCustomCategoryDoc(categoryId, incoming());
+        allow update: if isValidId(userId)
+          && isValidId(categoryId)
+          && isVerifiedOwner(userId)
+          && hasValidOwnerUpdate(userId)
+          && isValidCustomCategoryDoc(categoryId, incoming());
+        allow delete: if isValidId(userId)
+          && isValidId(categoryId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+
+      match /advisorSessions/{sessionId} {
+        allow get: if isValidId(userId) && isValidId(sessionId) && isOwner(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(sessionId)
+          && isVerifiedOwner(userId)
+          && hasValidOwnerCreate(userId)
+          && isValidAdvisorSessionDoc(sessionId, incoming());
+        allow update: if isValidId(userId)
+          && isValidId(sessionId)
+          && isVerifiedOwner(userId)
+          && hasValidOwnerUpdate(userId)
+          && isValidAdvisorSessionDoc(sessionId, incoming());
+        allow delete: if isValidId(userId)
+          && isValidId(sessionId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+
+    // Default deny for everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

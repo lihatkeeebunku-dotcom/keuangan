@@ -1,0 +1,222 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user account profile for cloud synchronization.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "displayName": { "type": "string" },
+        "photoURL": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "MonthLedger": {
+      "title": "Monthly Ledger Summary",
+      "description": "Monthly financial snapshot including net worth, inflow, outflow, margin, and account balances.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "label": { "type": "string" },
+        "shortLabel": { "type": "string" },
+        "order": { "type": "number" },
+        "netWorth": { "type": "number" },
+        "inflow": { "type": "number" },
+        "inflowNote": { "type": "string" },
+        "outflow": { "type": "number" },
+        "margin": { "type": "number" },
+        "balances": {
+          "type": "object",
+          "description": "Map of accountId to current balance in IDR; includes sleman, bpd, mandiri, dompet plus optional custom account IDs.",
+          "properties": {
+            "sleman": { "type": "number" },
+            "bpd": { "type": "number" },
+            "mandiri": { "type": "number" },
+            "dompet": { "type": "number" }
+          },
+          "required": ["sleman", "bpd", "mandiri", "dompet"]
+        },
+        "ownerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "label", "shortLabel", "order", "netWorth", "inflow", "inflowNote", "outflow", "margin", "balances", "ownerId", "createdAt", "updatedAt"]
+    },
+    "CategoryAllocation": {
+      "title": "Monthly Category Allocation & Budget",
+      "description": "Monthly expense category summary and configurable spending budget limit.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "name": { "type": "string" },
+        "val": { "type": "number" },
+        "color": { "type": "string" },
+        "pct": { "type": "string" },
+        "budget": { "type": "number" },
+        "ownerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "monthKey", "name", "val", "color", "pct", "ownerId", "createdAt", "updatedAt"]
+    },
+    "TransactionEntry": {
+      "title": "Financial Transaction",
+      "description": "Individual income, expense, transfer, or balance adjustment entry scoped to a month.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "monthKey": { "type": "string" },
+        "title": { "type": "string" },
+        "meta": { "type": "string" },
+        "tag": { "type": "string" },
+        "tagBg": { "type": "string" },
+        "amt": { "type": "number" },
+        "isIncome": { "type": "boolean" },
+        "date": { "type": "string" },
+        "accountId": { "type": "string" },
+        "notes": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "monthKey", "title", "meta", "tag", "tagBg", "amt", "isIncome", "date", "ownerId", "createdAt", "updatedAt"]
+    },
+    "RecurringTemplate": {
+      "title": "Recurring Transaction Template",
+      "description": "Reusable 1-click template for recurring monthly bills, transfers, and payroll.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "amount": { "type": "number" },
+        "isIncome": { "type": "boolean" },
+        "accountId": { "type": "string" },
+        "tag": { "type": "string" },
+        "notes": { "type": "string" },
+        "dayOfMonth": { "type": "integer" },
+        "ownerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "amount", "isIncome", "accountId", "tag", "dayOfMonth", "ownerId", "createdAt", "updatedAt"]
+    },
+    "AccountDefinition": {
+      "title": "Custom Account or Wallet Definition",
+      "description": "User-created custom bank account, e-wallet, or cash wallet.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 60 },
+        "role": { "type": "string", "maxLength": 100 },
+        "accentHex": { "type": "string", "maxLength": 24 },
+        "isDefault": { "type": "boolean" },
+        "ownerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "role", "accentHex", "isDefault", "ownerId", "createdAt", "updatedAt"]
+    },
+    "CustomCategoryDefinition": {
+      "title": "Custom Manual Expense Category",
+      "description": "User-created manual expense category persisted across months alongside automatic detection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string", "maxLength": 100 },
+        "color": { "type": "string", "maxLength": 24 },
+        "tagBg": { "type": "string", "maxLength": 160 },
+        "budget": { "type": "number" },
+        "ownerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "color", "tagBg", "ownerId", "createdAt", "updatedAt"]
+    },
+    "AdvisorSessionDefinition": {
+      "title": "AI Financial Advisor Consultation Session",
+      "description": "Persistent multi-turn AI Financial Advisor consultation session with optional analysis snapshot.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string", "maxLength": 140 },
+        "monthKey": { "type": "string" },
+        "monthLabel": { "type": "string", "maxLength": 60 },
+        "focus": { "type": "string", "enum": ["comprehensive", "savings", "cashflow"] },
+        "messages": {
+          "type": "array",
+          "maxItems": 60,
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "role": { "type": "string", "enum": ["user", "advisor"] },
+              "text": { "type": "string", "maxLength": 6000 },
+              "createdAt": { "type": "string" }
+            },
+            "required": ["id", "role", "text", "createdAt"]
+          }
+        },
+        "analysisJson": { "type": "string", "maxLength": 16000 },
+        "createdAtClient": { "type": "string", "maxLength": 40 },
+        "updatedAtClient": { "type": "string", "maxLength": 40 },
+        "ownerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "monthKey",
+        "monthLabel",
+        "focus",
+        "messages",
+        "createdAtClient",
+        "updatedAtClient",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "auth": {
+    "providers": ["google.com"]
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private authenticated user profile."
+    },
+    "/users/{userId}/months/{monthKey}": {
+      "schema": { "$ref": "#/entities/MonthLedger" },
+      "description": "User-owned monthly summary and account balances."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CategoryAllocation" },
+      "description": "User-owned monthly expense categories and budget caps."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/TransactionEntry" },
+      "description": "User-owned financial transactions across months."
+    },
+    "/users/{userId}/recurringTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/RecurringTemplate" },
+      "description": "User-owned recurring transaction templates."
+    },
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/AccountDefinition" },
+      "description": "User-owned custom accounts and wallets."
+    },
+    "/users/{userId}/customCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/CustomCategoryDefinition" },
+      "description": "User-owned manual expense categories."
+    },
+    "/users/{userId}/advisorSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/AdvisorSessionDefinition" },
+      "description": "User-owned continuous AI Financial Advisor consultation threads."
+    }
+  }
+}

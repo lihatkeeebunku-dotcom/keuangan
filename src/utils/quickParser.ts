@@ -1,59 +1,351 @@
-import { AccountBalances, MonthKey, MonthTransaction } from '../types/financial';
+import {
+  AccountBalances,
+  AccountMetadata,
+  CustomCategory,
+  MonthCategory,
+  MonthKey,
+  MonthTransaction,
+} from '../types/financial';
+import { detectTransactionCategory } from './autoCategorizer';
+import { DEFAULT_ACCOUNTS, getAccountLabel } from './accountUtils';
+import { getMonthIsoPrefix, INDONESIAN_MONTH_SHORT } from './monthUtils';
 
 export interface ParsedQuickTx {
   tx: Omit<MonthTransaction, 'id'>;
   accountId: keyof AccountBalances;
 }
 
-const MONTH_META_MAP: Record<MonthKey, { short: string; isoPrefix: string; defaultDay: string }> = {
-  august: { short: 'Ags', isoPrefix: '2026-08', defaultDay: '23' },
-  september: { short: 'Sep', isoPrefix: '2026-09', defaultDay: '30' },
-  october: { short: 'Okt', isoPrefix: '2026-10', defaultDay: '31' },
-  november: { short: 'Nov', isoPrefix: '2026-11', defaultDay: '30' },
-  december: { short: 'Des', isoPrefix: '2026-12', defaultDay: '01' },
+export type QuickAction =
+  | {
+      kind: 'transaction';
+      tx: Omit<MonthTransaction, 'id'>;
+      accountId: keyof AccountBalances;
+    }
+  | {
+      kind: 'transfer';
+      from: keyof AccountBalances;
+      to: keyof AccountBalances;
+      amount: number;
+      date: string;
+    }
+  | {
+      kind: 'correction';
+      accountId: keyof AccountBalances;
+      mode: 'set' | 'delta';
+      amount: number;
+      date: string;
+    };
+
+const MONTH_DEFAULT_DAY: Record<string, string> = {
+  august: '23',
+  september: '30',
+  october: '31',
+  november: '30',
+  december: '01',
 };
 
-const ACCOUNT_LABELS: Record<keyof AccountBalances, string> = {
+export const ACCOUNT_LABELS: Record<string, string> = {
   sleman: 'Bank Sleman',
   bpd: 'Bank BPD',
   mandiri: 'Bank Mandiri',
   dompet: 'Dompet Tunai',
 };
 
-export function formatMonthDayMeta(dateStr: string, accountId: string): string {
+export function formatMonthDayMeta(
+  dateStr: string,
+  accountId: string,
+  accounts: AccountMetadata[] = DEFAULT_ACCOUNTS
+): string {
   const parts = dateStr.split('-');
-  const monthNames: Record<string, string> = {
-    '08': 'Ags',
-    '09': 'Sep',
-    '10': 'Okt',
-    '11': 'Nov',
-    '12': 'Des',
-  };
+  const monthIndex = Number(parts[1]) - 1;
   const d = parts[2] || '01';
-  const m = monthNames[parts[1]] || 'Des';
-  const accLabel = ACCOUNT_LABELS[accountId as keyof AccountBalances] || 'Bank Mandiri';
+  const m = INDONESIAN_MONTH_SHORT[monthIndex] || 'Des';
+  const accLabel = getAccountLabel(accountId, accounts);
   return `${d} ${m} • ${accLabel}`;
 }
 
 export function getDefaultDateForMonth(monthKey: MonthKey): string {
-  const meta = MONTH_META_MAP[monthKey];
-  if (monthKey === 'december') {
-    const now = new Date();
-    if (now.getFullYear() === 2026 && now.getMonth() === 11) {
-      return `2026-12-${String(now.getDate()).padStart(2, '0')}`;
-    }
+  const isoPrefix = getMonthIsoPrefix(monthKey);
+  const now = new Date();
+  const currentIsoPrefix = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  if (isoPrefix === currentIsoPrefix) {
+    return `${isoPrefix}-${String(now.getDate()).padStart(2, '0')}`;
   }
-  return `${meta.isoPrefix}-${meta.defaultDay}`;
+  const day = MONTH_DEFAULT_DAY[monthKey] || '01';
+  return `${isoPrefix}-${day}`;
 }
 
-export function parseQuickTransaction(
+function extractAmountToken(
+  input: string,
+  allowZero = false
+): { amount: number; sign: '+' | '-' | null; token: string } | null {
+  const amountRegex = /([+-])?\s*(?:rp\.?\s*)?(\d+(?:[.,]\d+)?)\s*(rb|ribu|k|jt|juta)?\b/gi;
+  const matches = [...input.matchAll(amountRegex)];
+
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const m = matches[i];
+    const sign = (m[1] as '+' | '-' | undefined) || null;
+    const numRaw = m[2];
+    const unit = (m[3] || '').toLowerCase();
+
+    let val = 0;
+    if (unit === 'rb' || unit === 'ribu' || unit === 'k') {
+      val = Math.round(parseFloat(numRaw.replace(',', '.')) * 1000);
+    } else if (unit === 'jt' || unit === 'juta') {
+      val = Math.round(parseFloat(numRaw.replace(',', '.')) * 1000000);
+    } else if (/^\d{1,3}(\.\d{3})+$/.test(numRaw)) {
+      val = parseInt(numRaw.replace(/\./g, ''), 10);
+    } else {
+      val = parseInt(numRaw.replace(/[.,]/g, ''), 10);
+    }
+
+    if (allowZero && val === 0) {
+      return { amount: 0, sign, token: m[0] };
+    }
+    if (unit || val >= 500) {
+      return { amount: val, sign, token: m[0] };
+    }
+  }
+  return null;
+}
+
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildAccountTokenList(
+  accounts: AccountMetadata[] = DEFAULT_ACCOUNTS
+): { regex: RegExp; id: keyof AccountBalances }[] {
+  const defaults: { regex: RegExp; id: keyof AccountBalances }[] = [
+    { regex: /\b(?:dompet\s+tunai|dompet|tunai|cash|kas)\b/gi, id: 'dompet' },
+    { regex: /\b(?:bank\s+)?(?:mandiri|livin|qris)\b/gi, id: 'mandiri' },
+    { regex: /\b(?:bank\s+)?bpd(?:\s+diy)?\b/gi, id: 'bpd' },
+    { regex: /\b(?:bank\s+)?sleman\b/gi, id: 'sleman' },
+  ];
+
+  const customTokens: { regex: RegExp; id: keyof AccountBalances }[] = [];
+  for (const acc of accounts) {
+    if (acc.isDefault || ['sleman', 'bpd', 'mandiri', 'dompet'].includes(acc.id)) continue;
+    const nameClean = acc.name.trim();
+    const shortAlias = nameClean
+      .replace(/^(?:bank|dompet|e-wallet|wallet)\s+/i, '')
+      .trim();
+    const aliases = new Set<string>();
+    if (nameClean.length >= 2) aliases.add(escapeRegex(nameClean));
+    if (shortAlias.length >= 2) aliases.add(escapeRegex(shortAlias));
+    if (acc.id.length >= 2) aliases.add(escapeRegex(acc.id));
+
+    const orderedAliases = Array.from(aliases).sort((a, b) => b.length - a.length);
+    if (orderedAliases.length > 0) {
+      customTokens.push({
+        regex: new RegExp(`\\b(?:${orderedAliases.join('|')})\\b`, 'gi'),
+        id: acc.id,
+      });
+    }
+  }
+
+  return [...customTokens, ...defaults];
+}
+
+function findAccountMentions(
+  input: string,
+  accounts: AccountMetadata[] = DEFAULT_ACCOUNTS
+): { id: keyof AccountBalances; index: number; token: string }[] {
+  const tokenList = buildAccountTokenList(accounts);
+  const hits: { id: keyof AccountBalances; index: number; token: string }[] = [];
+  for (const item of tokenList) {
+    const rx = new RegExp(item.regex.source, item.regex.flags);
+    let m: RegExpExecArray | null;
+    while ((m = rx.exec(input)) !== null) {
+      hits.push({ id: item.id, index: m.index, token: m[0] });
+    }
+  }
+  hits.sort((a, b) => a.index - b.index);
+  const filtered: typeof hits = [];
+  for (const h of hits) {
+    const prev = filtered[filtered.length - 1];
+    if (prev && h.index < prev.index + prev.token.length) continue;
+    filtered.push(h);
+  }
+  return filtered;
+}
+
+function tryParseTransferAction(
+  trimmed: string,
+  activeMonth: MonthKey,
+  accounts: AccountMetadata[] = DEFAULT_ACCOUNTS
+): { ok: true; action: QuickAction } | { ok: false; error: string } | null {
+  const date = getDefaultDateForMonth(activeMonth);
+  const isTarikTunai = /\btarik\s+(?:tunai|cash)\b/i.test(trimmed);
+  const isSetorTunai = /\bsetor\s+(?:tunai|cash)\b/i.test(trimmed);
+
+  if (isTarikTunai || isSetorTunai) {
+    const cleaned = trimmed.replace(/\b(?:tarik|setor)\s+(?:tunai|cash)\b/gi, ' ');
+    const mentions = findAccountMentions(cleaned, accounts);
+    const bankAcc = mentions.find((m) => m.id !== 'dompet')?.id;
+    const amt = extractAmountToken(cleaned);
+
+    if (bankAcc) {
+      if (!amt || amt.amount <= 0) {
+        return {
+          ok: false,
+          error: 'Nominal transfer/tarik tunai belum terbaca. Contoh: "Tarik tunai mandiri 300rb".',
+        };
+      }
+      return {
+        ok: true,
+        action: {
+          kind: 'transfer',
+          from: isTarikTunai ? bankAcc : 'dompet',
+          to: isTarikTunai ? 'dompet' : bankAcc,
+          amount: amt.amount,
+          date,
+        },
+      };
+    }
+  }
+
+  const mentions = findAccountMentions(trimmed, accounts);
+  const distinctOrder: (keyof AccountBalances)[] = [];
+  for (const m of mentions) {
+    if (!distinctOrder.includes(m.id)) distinctOrder.push(m.id);
+  }
+
+  const hasTransferCue =
+    /(?:->|=>|>|\bke\b|\bdari\b|\bpindah(?:\s+dana)?\b|\btransfer\b|\btrf\b|\btf\b|\bgeser\b)/i.test(
+      trimmed
+    );
+
+  if (distinctOrder.length >= 2 && hasTransferCue) {
+    let from = distinctOrder[0];
+    let to = distinctOrder[1];
+
+    const dariKeCheck = /\bke\s+([a-z0-9\s-]+?)\s+dari\s+([a-z0-9\s-]+)/i.exec(trimmed);
+    const dstDariCheck = /^(.+?)\s+\bdari\s+([a-z0-9\s-]+)/i.exec(trimmed);
+    if (dariKeCheck) {
+      const toHit = findAccountMentions(dariKeCheck[1], accounts)[0]?.id;
+      const fromHit = findAccountMentions(dariKeCheck[2], accounts)[0]?.id;
+      if (fromHit && toHit && fromHit !== toHit) {
+        from = fromHit;
+        to = toHit;
+      }
+    } else if (dstDariCheck && !/\bdari\s+[a-z0-9\s-]+\s+ke\b/i.test(trimmed)) {
+      const toHit = findAccountMentions(dstDariCheck[1], accounts)[0]?.id;
+      const fromHit = findAccountMentions(dstDariCheck[2], accounts)[0]?.id;
+      if (fromHit && toHit && fromHit !== toHit) {
+        from = fromHit;
+        to = toHit;
+      }
+    }
+
+    const amt = extractAmountToken(trimmed);
+    if (!amt || amt.amount <= 0) {
+      return {
+        ok: false,
+        error: 'Nominal transfer antar rekening belum terbaca. Contoh: "Trf bpd ke mandiri 500rb".',
+      };
+    }
+
+    return {
+      ok: true,
+      action: {
+        kind: 'transfer',
+        from,
+        to,
+        amount: amt.amount,
+        date,
+      },
+    };
+  }
+
+  return null;
+}
+
+function tryParseCorrectionAction(
+  trimmed: string,
+  activeMonth: MonthKey,
+  accounts: AccountMetadata[] = DEFAULT_ACCOUNTS
+): { ok: true; action: QuickAction } | { ok: false; error: string } | null {
+  const isCorrectionCue =
+    /\b(koreksi|rekon(?:siliasi)?|samakan|sesuaikan|set\s+saldo|update\s+saldo|ubah\s+saldo)\b/i.test(
+      trimmed
+    ) ||
+    /^\s*(?:saldo|penyesuaian)\b/i.test(trimmed);
+
+  if (!isCorrectionCue) return null;
+
+  const mentions = findAccountMentions(trimmed, accounts);
+  if (mentions.length === 0) {
+    return {
+      ok: false,
+      error:
+        'Sebutkan rekening yang ingin dikoreksi (contoh: sleman, bpd, mandiri, dompet, atau nama rekening baru Anda).',
+    };
+  }
+
+  const accountId = mentions[0].id;
+  const hasSetKeyword = /(?:jadi|menjadi|=|\bke\b|\bset\b|\bsamakan\b|^\s*saldo\b)/i.test(trimmed);
+  const amt = extractAmountToken(trimmed, true);
+
+  if (!amt) {
+    return {
+      ok: false,
+      error:
+        'Nominal koreksi belum terbaca. Contoh: "Koreksi dompet jadi 250rb" atau "Koreksi mandiri -25rb".',
+    };
+  }
+
+  const date = getDefaultDateForMonth(activeMonth);
+
+  if ((amt.sign === '+' || amt.sign === '-') && !hasSetKeyword) {
+    if (amt.amount === 0) {
+      return {
+        ok: false,
+        error: 'Nominal selisih koreksi tidak boleh Rp 0.',
+      };
+    }
+    const signedDelta = amt.sign === '-' ? -amt.amount : amt.amount;
+    return {
+      ok: true,
+      action: {
+        kind: 'correction',
+        accountId,
+        mode: 'delta',
+        amount: signedDelta,
+        date,
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    action: {
+      kind: 'correction',
+      accountId,
+      mode: 'set',
+      amount: amt.amount,
+      date,
+    },
+  };
+}
+
+export function parseQuickAction(
   rawInput: string,
-  activeMonth: MonthKey
-): { ok: true; result: ParsedQuickTx } | { ok: false; error: string } {
+  activeMonth: MonthKey,
+  availableCategories: MonthCategory[] = [],
+  accounts: AccountMetadata[] = DEFAULT_ACCOUNTS,
+  customCategories: CustomCategory[] = []
+): { ok: true; action: QuickAction } | { ok: false; error: string } {
   const trimmed = rawInput.trim();
   if (!trimmed) {
     return { ok: false, error: 'Masukkan keterangan dan nominal transaksi.' };
   }
+
+  const transferRes = tryParseTransferAction(trimmed, activeMonth, accounts);
+  if (transferRes) return transferRes;
+
+  const correctionRes = tryParseCorrectionAction(trimmed, activeMonth, accounts);
+  if (correctionRes) return correctionRes;
 
   let working = trimmed;
   let explicitIncome = false;
@@ -62,64 +354,30 @@ export function parseQuickTransaction(
     working = working.slice(1).trim();
   }
 
-  // Detect account keyword anywhere as a standalone word
   let accountId: keyof AccountBalances = 'mandiri';
-  const accountPatterns: { regex: RegExp; id: keyof AccountBalances }[] = [
-    { regex: /\b(dompet|tunai|cash)\b/i, id: 'dompet' },
-    { regex: /\b(mandiri|livin|qris)\b/i, id: 'mandiri' },
-    { regex: /\b(bpd)\b/i, id: 'bpd' },
-    { regex: /\b(sleman)\b/i, id: 'sleman' },
-  ];
-
-  for (const pat of accountPatterns) {
-    if (pat.regex.test(working)) {
-      accountId = pat.id;
-      working = working.replace(pat.regex, ' ').trim();
-      break;
-    }
+  const mentions = findAccountMentions(working, accounts);
+  if (mentions.length > 0) {
+    const picked = mentions[mentions.length - 1];
+    accountId = picked.id;
+    working = (
+      working.slice(0, picked.index) +
+      ' ' +
+      working.slice(picked.index + picked.token.length)
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
-  // Parse Indonesian shorthand amounts: e.g. 50rb, 52.5k, 1,5jt, 86.300, 50000
-  const amountRegex = /(?:rp\.?\s*)?(\d+(?:[.,]\d+)?)\s*(rb|ribu|k|jt|juta)?\b/gi;
-  let matchedAmount = 0;
-  let matchedToken = '';
-
-  const matches = [...working.matchAll(amountRegex)];
-  // Prefer match with unit suffix or >= 100, taking the last amount token (so "FC 27 350rb" picks 350rb!)
-  for (let i = matches.length - 1; i >= 0; i--) {
-    const m = matches[i];
-    const numRaw = m[1];
-    const unit = (m[2] || '').toLowerCase();
-
-    let val = 0;
-    if (unit === 'rb' || unit === 'ribu' || unit === 'k') {
-      val = Math.round(parseFloat(numRaw.replace(',', '.')) * 1000);
-    } else if (unit === 'jt' || unit === 'juta') {
-      val = Math.round(parseFloat(numRaw.replace(',', '.')) * 1000000);
-    } else {
-      // No unit: if formatted with thousand separator like 50.000 or 86.300
-      if (/^\d{1,3}(\.\d{3})+$/.test(numRaw)) {
-        val = parseInt(numRaw.replace(/\./g, ''), 10);
-      } else {
-        val = parseInt(numRaw.replace(/[.,]/g, ''), 10);
-      }
-    }
-
-    if (unit || val >= 500) {
-      matchedAmount = val;
-      matchedToken = m[0];
-      break;
-    }
-  }
-
-  if (!matchedAmount || matchedAmount <= 0) {
+  const amt = extractAmountToken(working, false);
+  if (!amt || amt.amount <= 0) {
     return {
       ok: false,
-      error: 'Nominal belum terbaca. Contoh: "Bensin 20rb dompet" atau "Makan 50k mandiri".',
+      error:
+        'Nominal belum terbaca. Contoh: "Bensin 20rb dompet", "Trf bpd ke mandiri 500rb", atau "Koreksi dompet jadi 250rb".',
     };
   }
 
-  const titleRaw = working.replace(matchedToken, ' ').replace(/\s+/g, ' ').trim();
+  const titleRaw = working.replace(amt.token, ' ').replace(/\s+/g, ' ').trim();
   const title = titleRaw
     ? titleRaw.replace(/\b\w/g, (ch) => ch.toUpperCase())
     : 'Transaksi Cepat';
@@ -129,53 +387,137 @@ export function parseQuickTransaction(
     explicitIncome ||
     /\b(gaji|jual|masuk|bonus|terima|refund|tpp|jm)\b/i.test(lower);
 
-  let tag = isIncome ? 'Pemasukan' : 'Konsumsi & Jajan';
-  let tagBg = isIncome
-    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-    : 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400';
-
-  if (!isIncome) {
-    if (/(istri|checkout|trf|transfer)/i.test(lower)) {
-      tag = lower.includes('trf') || lower.includes('transfer') ? 'Transfer' : 'Belanja Istri';
-      tagBg = 'bg-purple-100 text-purple-700 dark:bg-purple-950/60 dark:text-purple-400';
-    } else if (/(bensin|parkir|pertalite|pertamax|tol|e-money|ban|tambal)/i.test(lower)) {
-      tag = 'Transportasi';
-      tagBg = 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400';
-    } else if (/(kpr|angsuran|cicilan)/i.test(lower)) {
-      tag = 'Tagihan KPR';
-      tagBg = 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-400';
-    } else if (/(pln|pdam|indihome|listrik|token|gas|lpg|wifi|kuota|xl)/i.test(lower)) {
-      tag = 'Utilitas';
-      tagBg = 'bg-teal-100 text-teal-700 dark:bg-teal-950/60 dark:text-teal-400';
-    } else if (/(spp|anak|zhafran|nohan|sekolah|buku|foto|tabungan)/i.test(lower)) {
-      tag = 'Pendidikan & Anak';
-      tagBg = 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-400';
-    } else if (/(garam|dapur|sabun|odol|telur|minyak|beras|rumah)/i.test(lower)) {
-      tag = 'Rumah Tangga';
-      tagBg = 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-400';
-    } else if (/(game|xbox|fc|koin|olahraga|raket)/i.test(lower)) {
-      tag = 'Hobi';
-      tagBg = 'bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-950/60 dark:text-fuchsia-400';
-    }
-  }
+  const detected = detectTransactionCategory(
+    title,
+    availableCategories,
+    isIncome,
+    customCategories
+  );
+  const tag = isIncome ? 'Pemasukan' : detected.categoryName;
+  const tagBg = detected.tagBg;
 
   const date = getDefaultDateForMonth(activeMonth);
-  const meta = formatMonthDayMeta(date, accountId);
+  const meta = formatMonthDayMeta(date, accountId, accounts);
 
   return {
     ok: true,
-    result: {
+    action: {
+      kind: 'transaction',
       accountId,
       tx: {
         title,
         meta,
         tag,
         tagBg,
-        amt: matchedAmount,
+        amt: amt.amount,
         isIncome,
         date,
         accountId,
       },
     },
   };
+}
+
+export function parseQuickTransaction(
+  rawInput: string,
+  activeMonth: MonthKey,
+  availableCategories: MonthCategory[] = [],
+  accounts: AccountMetadata[] = DEFAULT_ACCOUNTS,
+  customCategories: CustomCategory[] = []
+): { ok: true; result: ParsedQuickTx } | { ok: false; error: string } {
+  const parsed = parseQuickAction(
+    rawInput,
+    activeMonth,
+    availableCategories,
+    accounts,
+    customCategories
+  );
+  if (!parsed.ok) return parsed;
+  if (parsed.action.kind !== 'transaction') {
+    return { ok: false, error: 'Gunakan parseQuickActions untuk transfer atau koreksi saldo.' };
+  }
+  return {
+    ok: true,
+    result: {
+      tx: parsed.action.tx,
+      accountId: parsed.action.accountId,
+    },
+  };
+}
+
+function splitQuickEntries(
+  rawInput: string,
+  activeMonth: MonthKey,
+  availableCategories: MonthCategory[],
+  accounts: AccountMetadata[],
+  customCategories: CustomCategory[]
+): string[] {
+  const primaryChunks = rawInput
+    .split(/[\r\n;|]+/)
+    .map((s) => s.replace(/^[-•*\d.)]+\s*/, '').trim())
+    .filter(Boolean);
+
+  const finalChunks: string[] = [];
+  for (const chunk of primaryChunks) {
+    if (/,\s+(?=[a-zA-Z+])/.test(chunk)) {
+      const commaParts = chunk
+        .split(/,\s+(?=[a-zA-Z+])/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (
+        commaParts.length > 1 &&
+        commaParts.every(
+          (p) =>
+            parseQuickAction(p, activeMonth, availableCategories, accounts, customCategories).ok
+        )
+      ) {
+        finalChunks.push(...commaParts);
+        continue;
+      }
+    }
+    finalChunks.push(chunk);
+  }
+
+  return finalChunks;
+}
+
+export function parseQuickActions(
+  rawInput: string,
+  activeMonth: MonthKey,
+  availableCategories: MonthCategory[] = [],
+  accounts: AccountMetadata[] = DEFAULT_ACCOUNTS,
+  customCategories: CustomCategory[] = []
+): { ok: true; actions: QuickAction[] } | { ok: false; error: string } {
+  const chunks = splitQuickEntries(
+    rawInput,
+    activeMonth,
+    availableCategories,
+    accounts,
+    customCategories
+  );
+  if (chunks.length === 0) {
+    return {
+      ok: false,
+      error: 'Masukkan minimal 1 perintah. Contoh: "Bensin 20rb dompet".',
+    };
+  }
+
+  const actions: QuickAction[] = [];
+  for (let i = 0; i < chunks.length; i++) {
+    const line = chunks[i];
+    const parsed = parseQuickAction(
+      line,
+      activeMonth,
+      availableCategories,
+      accounts,
+      customCategories
+    );
+    if (!parsed.ok) {
+      const prefix = chunks.length > 1 ? `Baris ${i + 1} ("${line}"): ` : '';
+      return { ok: false, error: `${prefix}${parsed.error}` };
+    }
+    actions.push(parsed.action);
+  }
+
+  return { ok: true, actions };
 }

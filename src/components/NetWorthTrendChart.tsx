@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { MonthKey, MultiMonthDatabase } from '../types/financial';
-import { formatIDR } from '../utils/formatters';
+import { getOrderedMonthKeys } from '../utils/monthUtils';
 import { TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, Compass } from 'lucide-react';
+import { usePrivacy } from '../context/PrivacyContext';
 
 interface NetWorthTrendChartProps {
   database: MultiMonthDatabase;
@@ -14,9 +15,10 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
   activeMonth,
   onSelectMonth,
 }) => {
+  const { displayIDR } = usePrivacy();
   const [hoveredMonth, setHoveredMonth] = useState<MonthKey | null>(null);
 
-  const months: MonthKey[] = (['august', 'september', 'october', 'november', 'december'] as MonthKey[]).filter((m) => !!database[m]);
+  const months: MonthKey[] = getOrderedMonthKeys(database);
   const dataPoints = months.map((m) => ({
     key: m,
     label: database[m].label,
@@ -42,7 +44,10 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
 
   // Calculate coordinates for points
   const points = dataPoints.map((d, index) => {
-    const x = padX + (index / (dataPoints.length - 1)) * plotWidth;
+    const x =
+      dataPoints.length <= 1
+        ? svgWidth / 2
+        : padX + (index / (dataPoints.length - 1)) * plotWidth;
     const y = padY + plotHeight - ((d.netWorth - yMin) / yRange) * plotHeight;
     return { ...d, x, y, index };
   });
@@ -93,32 +98,32 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
   const activeDelta = deltas[activeIndex >= 0 ? activeIndex : deltas.length - 1];
 
   return (
-    <div className="bg-white dark:bg-[#161e2e] border border-gray-100 dark:border-[#1f293d] rounded-2xl p-5 shadow-xs mb-6 transition-colors">
+    <div className="bg-white dark:bg-[#0d1f1d] border border-slate-200/80 dark:border-[#173330] rounded-2xl p-5 shadow-xs mb-6 transition-colors">
       {/* Header of Trend Chart */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
         <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-sm font-bold text-gray-900 dark:text-white uppercase tracking-tight flex items-center gap-2">
-              <Compass className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-              <span>TREN PERTUMBUHAN ASET BERSIH (NET WORTH TRAJECTORY)</span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-tight flex items-center gap-2">
+              <Compass className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+              <span>Tren Pertumbuhan Aset Bersih (Net Worth)</span>
             </h2>
-            <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 dark:bg-indigo-950/70 dark:text-indigo-300 px-2 py-0.5 rounded-full">
-              {dataPoints.length} BULAN
+            <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-300">
+              · {dataPoints.length} Bulan
             </span>
           </div>
-          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-            Historis akumulasi portofolio kas & tabungan dari {dataPoints[0]?.label} hingga {dataPoints[dataPoints.length - 1]?.label}
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Historis akumulasi portofolio kas &amp; tabungan dari {dataPoints[0]?.label} hingga {dataPoints[dataPoints.length - 1]?.label}
           </p>
         </div>
 
         {/* Current Inspect Box */}
-        <div className="flex items-center gap-3 bg-gray-50 dark:bg-slate-900/70 px-3.5 py-1.5 rounded-xl border border-gray-100 dark:border-gray-800 text-xs self-start sm:self-auto font-mono">
+        <div className="flex items-center gap-3 bg-[#f8faf9] dark:bg-[#112623] px-3.5 py-1.5 rounded-xl border border-slate-200/80 dark:border-[#1b3a36] text-xs self-start sm:self-auto font-mono">
           <div>
-            <span className="text-gray-400 text-[10px] block">
+            <span className="text-slate-400 text-[10px] block">
               Posisi {activePt.shortLabel}:
             </span>
-            <span className="text-sm font-bold text-gray-900 dark:text-white tabular-nums">
-              {formatIDR(activePt.netWorth)}
+            <span className="text-sm font-bold text-slate-900 dark:text-white tabular-nums">
+              {displayIDR(activePt.netWorth)}
             </span>
           </div>
 
@@ -138,7 +143,7 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
                   <ArrowDownRight className="w-3 h-3" />
                 )}
                 {activeDelta.change >= 0 ? '+' : ''}
-                {formatIDR(activeDelta.change)}
+                {displayIDR(activeDelta.change)}
               </span>
             </div>
           )}
@@ -154,14 +159,14 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
           <defs>
             {/* Area Gradient */}
             <linearGradient id="netWorthGradient" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#6366f1" stopOpacity="0.28" />
-              <stop offset="80%" stopColor="#6366f1" stopOpacity="0.03" />
-              <stop offset="100%" stopColor="#6366f1" stopOpacity="0" />
+              <stop offset="0%" stopColor="#14b8a6" stopOpacity="0.28" />
+              <stop offset="80%" stopColor="#14b8a6" stopOpacity="0.03" />
+              <stop offset="100%" stopColor="#14b8a6" stopOpacity="0" />
             </linearGradient>
 
             {/* Line Glow Filter */}
             <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
-              <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#6366f1" floodOpacity="0.3" />
+              <feDropShadow dx="0" dy="2" stdDeviation="3" floodColor="#14b8a6" floodOpacity="0.3" />
             </filter>
           </defs>
 
@@ -184,7 +189,7 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
             fontFamily="monospace"
             className="select-none opacity-60"
           >
-            Rerata: {formatIDR(avgNetWorth)}
+            Rerata: {displayIDR(avgNetWorth)}
           </text>
 
           {/* Gradient Fill Under Curve */}
@@ -194,7 +199,7 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
           <path
             d={linePath}
             fill="none"
-            stroke="#4f46e5"
+            stroke="#0d9488"
             strokeWidth="3.5"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -231,10 +236,10 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
                   y1={pt.y}
                   x2={pt.x}
                   y2={svgHeight - 10}
-                  stroke={isCurrentActive ? '#6366f1' : '#cbd5e1'}
+                  stroke={isCurrentActive ? '#14b8a6' : '#cbd5e1'}
                   strokeDasharray={isCurrentActive ? '2 2' : '3 3'}
                   strokeWidth={isCurrentActive ? '1.5' : '1'}
-                  className="transition-all dark:stroke-gray-700"
+                  className="transition-all dark:stroke-[#234d47]"
                 />
 
                 {/* Outer halo circle for active/hover */}
@@ -243,9 +248,8 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
                     cx={pt.x}
                     cy={pt.y}
                     r="10"
-                    fill="#6366f1"
+                    fill="#14b8a6"
                     fillOpacity="0.2"
-                    className="animate-pulse"
                   />
                 )}
 
@@ -254,10 +258,10 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
                   cx={pt.x}
                   cy={pt.y}
                   r={isCurrentActive ? '6' : '4.5'}
-                  fill={isCurrentActive ? '#4f46e5' : '#ffffff'}
-                  stroke="#4f46e5"
+                  fill={isCurrentActive ? '#0d9488' : '#ffffff'}
+                  stroke="#0d9488"
                   strokeWidth={isCurrentActive ? '3' : '2.5'}
-                  className="transition-all group-hover:scale-125 dark:fill-[#161e2e]"
+                  className="transition-all group-hover:scale-125 dark:fill-[#0d1f1d]"
                 />
 
                 {/* Floating Value Pill above node */}
@@ -268,7 +272,7 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
                     width="84"
                     height="18"
                     rx="4"
-                    fill={isCurrentActive ? '#1e1b4b' : '#0f172a'}
+                    fill={isCurrentActive ? '#0b2422' : '#0f2926'}
                     className="opacity-90 dark:opacity-95"
                   />
                   <text
@@ -281,7 +285,7 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
                     fontFamily="monospace"
                     className="select-none"
                   >
-                    {formatIDR(pt.netWorth)}
+                    {displayIDR(pt.netWorth)}
                   </text>
                 </g>
 
@@ -290,10 +294,10 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
                   x={pt.x}
                   y={svgHeight + 8}
                   textAnchor="middle"
-                  fill={isCurrentActive ? '#4f46e5' : '#64748b'}
+                  fill={isCurrentActive ? '#0d9488' : '#64748b'}
                   fontSize="11"
                   fontWeight={isCurrentActive ? 'bold' : '500'}
-                  className="transition-colors dark:fill-gray-300"
+                  className="transition-colors dark:fill-slate-300"
                 >
                   {pt.label}
                 </text>
@@ -304,27 +308,27 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
       </div>
 
       {/* Trajectory Insight Footer */}
-      <div className="mt-5 pt-3 border-t border-gray-100 dark:border-gray-800 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+      <div className="mt-5 pt-3 border-t border-slate-100 dark:border-[#173330] grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
         <div className="flex items-center gap-2">
           <div className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400">
             <TrendingUp className="w-3.5 h-3.5" />
           </div>
           <div>
-            <p className="text-[10px] text-gray-400 uppercase font-semibold">Puncak Portofolio</p>
-            <p className="font-bold text-gray-800 dark:text-gray-200 font-mono">
-              {peakDataPoint.label} ({formatIDR(peakDataPoint.netWorth)})
+            <p className="text-[10px] text-slate-400 uppercase font-semibold">Puncak Portofolio</p>
+            <p className="font-bold text-slate-800 dark:text-slate-200 font-mono">
+              {peakDataPoint.label} ({displayIDR(peakDataPoint.netWorth)})
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400">
+          <div className="p-1.5 rounded-lg bg-teal-50 dark:bg-teal-950/50 text-teal-600 dark:text-teal-400">
             <Compass className="w-3.5 h-3.5" />
           </div>
           <div>
-            <p className="text-[10px] text-gray-400 uppercase font-semibold">Rerata Aset {dataPoints.length} Bulan</p>
-            <p className="font-bold text-gray-800 dark:text-gray-200 font-mono">
-              {formatIDR(avgNetWorth)}
+            <p className="text-[10px] text-slate-400 uppercase font-semibold">Rerata Aset {dataPoints.length} Bulan</p>
+            <p className="font-bold text-slate-800 dark:text-slate-200 font-mono">
+              {displayIDR(avgNetWorth)}
             </p>
           </div>
         </div>
@@ -336,7 +340,7 @@ export const NetWorthTrendChart: React.FC<NetWorthTrendChartProps> = ({
           <div>
             <p className="text-[10px] text-gray-400 uppercase font-semibold">Perubahan Bersih {dataPoints[0]?.shortLabel.slice(0, 3)}–{dataPoints[dataPoints.length - 1]?.shortLabel.slice(0, 3)}</p>
             <p className={`font-bold font-mono ${netChange >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500 dark:text-rose-400'}`}>
-              {netChange >= 0 ? '+' : ''}{formatIDR(netChange)} ({netChange >= 0 ? '+' : ''}{netChangePct}%)
+              {netChange >= 0 ? '+' : ''}{displayIDR(netChange)} ({netChange >= 0 ? '+' : ''}{netChangePct}%)
             </p>
           </div>
         </div>
